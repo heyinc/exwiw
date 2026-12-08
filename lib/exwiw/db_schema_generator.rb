@@ -253,13 +253,17 @@ module Exwiw
     # foreign key, and the tombstone says nothing about masking it.
     private def build_columns(table_name, primary_key, belongs_tos)
       columns = @introspector.columns(table_name)
-      return columns.map { |column| { name: column.name } } unless @safe_new_columns
+      unless @safe_new_columns
+        return columns.map { |column| column.generated ? TableColumn.generated_entry(column.name) : { name: column.name } }
+      end
 
       structural = belongs_tos.flat_map { |bt| [bt["foreign_key"], bt["foreign_type"]] }.compact.to_set
       structural << primary_key
       unique = @introspector.unique_column_names(table_name)
 
       columns.map do |column|
+        next TableColumn.generated_entry(column.name) if column.generated
+
         entry = { name: column.name, needs_mask_decision: true }
         next entry if structural.include?(column.name)
 

@@ -283,15 +283,20 @@ module Exwiw
     # since masking them would break the joins.
     private def build_columns(representative, primary_key, belongs_tos, conn)
       names = representative.column_names
-      return names.map { |name| { name: name } } unless @safe_new_columns
+      columns_by_name = representative.columns.each_with_object({}) { |column, acc| acc[column.name] = column }
+      generated = names.select { |name| columns_by_name[name]&.virtual? }.to_set
+      unless @safe_new_columns
+        return names.map { |name| generated.include?(name) ? TableColumn.generated_entry(name) : { name: name } }
+      end
 
       structural = belongs_tos.flat_map { |bt| [bt[:foreign_key], bt[:foreign_type]] }.compact.to_set
       structural << primary_key if primary_key
-      columns_by_name = representative.columns.each_with_object({}) { |column, acc| acc[column.name] = column }
       unique = unique_column_names(conn, representative.table_name)
       defaults = representative.column_defaults
 
       names.map do |name|
+        next TableColumn.generated_entry(name) if generated.include?(name)
+
         entry = { name: name, needs_mask_decision: true }
         next entry if structural.include?(name)
 

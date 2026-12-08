@@ -59,6 +59,10 @@ module Exwiw
     class DoomedTable < ::ActiveRecord::Base
       self.table_name = "e2e_doomed"
     end
+
+    class GeneratedLine < ::ActiveRecord::Base
+      self.table_name = "generated_lines"
+    end
   end
 
   # Real Rails multi-DB setup: two abstract bases wired through
@@ -477,6 +481,32 @@ module Exwiw
         ])
       end
 
+      context "for a generated column" do
+        before(:all) do
+          ActiveRecord::Base.connection.execute(<<~SQL)
+            CREATE TABLE IF NOT EXISTS generated_lines (
+              id INTEGER PRIMARY KEY,
+              quantity INTEGER NOT NULL,
+              total INTEGER GENERATED ALWAYS AS (quantity * 2) VIRTUAL
+            )
+          SQL
+        end
+
+        after(:all) do
+          ActiveRecord::Base.connection.execute("DROP TABLE IF EXISTS generated_lines")
+        end
+
+        it "emits it as ignored, since no INSERT can set it" do
+          generate_safe([SchemaGeneratorE2eFixtures::GeneratedLine])
+
+          expect(config_for("generated_lines")["columns"]).to eq([
+            { "name" => "id", "needs_mask_decision" => true },
+            { "name" => "quantity", "replace_with" => 0, "needs_mask_decision" => true },
+            TableColumn.generated_entry("total").transform_keys(&:to_s),
+          ])
+        end
+      end
+
       it "masks a numeric column with a number, not with text" do
         generate_safe([Product])
 
@@ -536,7 +566,7 @@ module Exwiw
         # respond_to? — the double is the generic column, without it.
         memo = instance_double(
           ActiveRecord::ConnectionAdapters::Column,
-          name: "memo", type: :string, limit: nil,
+          name: "memo", type: :string, limit: nil, virtual?: false,
         )
         allow(User).to receive(:column_names).and_return(User.column_names + ["memo"])
         allow(User).to receive(:columns).and_return(User.columns + [memo])

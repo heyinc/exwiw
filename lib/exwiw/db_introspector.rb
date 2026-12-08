@@ -40,7 +40,10 @@ module Exwiw
     # - `array` marks a PostgreSQL ARRAY column, where no scalar mask fits.
     # - `default` is the column's default as a Ruby scalar, or nil when it is
     #   absent or is an expression the database evaluates per row.
-    Column = Data.define(:name, :type, :limit, :array, :default)
+    # - `generated` marks a column the database computes from other columns
+    #   (`GENERATED ALWAYS AS (...)`). Both MySQL and PostgreSQL reject an INSERT
+    #   that gives such a column a value, so the dump must leave it out.
+    Column = Data.define(:name, :type, :limit, :array, :default, :generated)
 
     # Build the introspector for a connection. Takes the same ConnectionConfig
     # the adapters do, so the CLI can hand over exactly what it already parsed.

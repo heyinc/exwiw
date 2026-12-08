@@ -106,13 +106,13 @@ module Exwiw
 
       def columns(table_name)
         sql = <<~SQL
-          SELECT column_name, data_type, udt_name, character_maximum_length, column_default
+          SELECT column_name, data_type, udt_name, character_maximum_length, column_default, is_generated
           FROM information_schema.columns
           WHERE table_schema = current_schema() AND table_name = $1
           ORDER BY ordinal_position
         SQL
 
-        rows(sql, [table_name]).map do |name, data_type, udt_name, character_maximum_length, column_default|
+        rows(sql, [table_name]).map do |name, data_type, udt_name, character_maximum_length, column_default, is_generated|
           array = data_type == ARRAY_DATA_TYPE
           type = array ? ELEMENT_TYPE_MAP[udt_name.to_s.delete_prefix("_")] : TYPE_MAP[data_type]
           Column.new(
@@ -121,6 +121,7 @@ module Exwiw
             limit: character_maximum_length&.to_i,
             array: array,
             default: coerce_default(type, literal_default(column_default)),
+            generated: is_generated == "ALWAYS",
           )
         end
       end

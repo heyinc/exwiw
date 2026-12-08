@@ -24,6 +24,8 @@ module Exwiw
         payload JSON,
         secret BLOB,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        label_key VARCHAR(255) GENERATED ALWAYS AS (UPPER(label)) VIRTUAL,
+        amount_cents BIGINT GENERATED ALWAYS AS (amount * 100) STORED,
         PRIMARY KEY (id),
         UNIQUE KEY #{PREFIX}_parents_label (label)
       );
@@ -62,7 +64,9 @@ module Exwiw
         payload JSONB,
         tags TEXT[],
         secret BYTEA,
-        created_at TIMESTAMP NOT NULL DEFAULT now()
+        created_at TIMESTAMP NOT NULL DEFAULT now(),
+        label_key CHARACTER VARYING(255) GENERATED ALWAYS AS (upper(label)) VIRTUAL,
+        amount_cents NUMERIC GENERATED ALWAYS AS (amount * 100) STORED
       );
       CREATE UNIQUE INDEX #{PREFIX}_parents_label ON #{PREFIX}_parents (label);
       CREATE TABLE #{PREFIX}_composites (
@@ -205,6 +209,16 @@ module Exwiw
 
         it "reports no default for a column that has none" do
           expect(column("#{prefix}_parents", "note").default).to be_nil
+        end
+
+        it "flags a virtual or stored generated column, which no INSERT can set" do
+          expect(column("#{prefix}_parents", "label_key").generated).to be(true)
+          expect(column("#{prefix}_parents", "amount_cents").generated).to be(true)
+        end
+
+        it "does not flag a column whose default the database computes" do
+          expect(column("#{prefix}_parents", "created_at").generated).to be(false)
+          expect(column("#{prefix}_parents", "id").generated).to be(false)
         end
       end
 
