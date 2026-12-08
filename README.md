@@ -594,6 +594,10 @@ bundle exec rake exwiw:schema:generate
 
 The files go to `EXWIW_SCHEMA_DIR_PATH` if set, otherwise `schema_dir` from `exwiw.yml`, otherwise `exwiw/schema`. If the application has more than one source of models, such as ActiveRecord and Mongoid, give each its own directory; `check` and `tidy` treat files they do not recognize as stale.
 
+### Generated columns
+
+MySQL and PostgreSQL reject an INSERT that sets a generated column (`GENERATED ALWAYS AS (...)`). So `schema:generate` writes such a column with `ignore: true`, and the restore lets the database compute it again. This applies to a column already in the config too: if its entry would export it, the generator replaces the entry, and [`schema:check`](#checking-the-config-against-the-schema) reports the table as changed until the config is regenerated. An entry that already has `ignore: true` keeps its `comment`. The ActiveRecord generator reads this from `Column#virtual?`, and `--from-db` reads it from `information_schema.columns`.
+
 ### Safe mode (masking new columns by default)
 
 A new column could hold personal data, so `schema:generate` writes every column that is not yet in the config as masked, and marks it with [`needs_mask_decision: true`](#needs_mask_decision). Columns already in the config are left as they are.

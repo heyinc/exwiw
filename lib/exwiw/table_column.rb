@@ -39,8 +39,18 @@ module Exwiw
               Serdes::OptionalType.new(Serdes::ConcreteType.new(Boolean)),
               skip_serializing_if_nil: true
 
+    GENERATED_COLUMN_COMMENT = "The database computes this column, and an INSERT that sets it fails, " \
+                               "so extraction leaves it out and the restore recomputes it."
+
     def self.from_symbol_keys(hash)
       from(hash.transform_keys(&:to_s))
+    end
+
+    # The entry the schema generators emit for a column the database generates
+    # (`GENERATED ALWAYS AS (...)`). It is a fact about the database rather than
+    # a decision, so TableConfig#merge applies it over an existing entry.
+    def self.generated_entry(name)
+      { name: name, ignore: true, comment: GENERATED_COLUMN_COMMENT }
     end
 
     def to_hash

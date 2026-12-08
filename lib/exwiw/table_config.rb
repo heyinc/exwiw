@@ -246,13 +246,15 @@ module Exwiw
 
         receiver_column_by_name = columns.each_with_object({}) { |column, hash| hash[column.name] = column }
 
+        # Generators set a column's `ignore` only for a generated column, which
+        # no INSERT can set, so that one replaces an entry that would extract it.
         merged_table.columns =
           passed_table.columns.map do |passed_column|
-            if receiver_column_by_name.key?(passed_column.name)
-              receiver_column = receiver_column_by_name[passed_column.name]
-              receiver_column
-            else
+            receiver_column = receiver_column_by_name[passed_column.name]
+            if receiver_column.nil? || (passed_column.ignore && !receiver_column.ignore)
               passed_column
+            else
+              receiver_column
             end
           end
       end

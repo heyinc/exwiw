@@ -54,6 +54,11 @@ module Exwiw
       # expression would write a mask the database re-evaluates.
       EXPRESSION_DEFAULT = /[()]|\Acurrent_(?:timestamp|date|time)\z|\Alocaltime(?:stamp)?\z/i
 
+      # How `extra` marks a generated column: MySQL writes VIRTUAL GENERATED or
+      # STORED GENERATED, and MariaDB writes PERSISTENT GENERATED for a stored
+      # one. DEFAULT_GENERATED (an expression default) is not one of them.
+      GENERATED_EXTRA = /\b(?:VIRTUAL|STORED|PERSISTENT) GENERATED\b/i
+
       def table_names
         rows(<<~SQL).map { |row| row[0] }.sort
           SELECT table_name
@@ -97,6 +102,7 @@ module Exwiw
             # which is masked as JSON rather than as an array.
             array: false,
             default: coerce_default(type, literal_default(column_default, extra)),
+            generated: GENERATED_EXTRA.match?(extra.to_s),
           )
         end
       end

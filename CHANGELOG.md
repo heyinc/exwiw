@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`schema generate` writes a generated column with `ignore: true`, and `schema check` reports one that the config still exports.** MySQL and PostgreSQL reject an INSERT that sets a generated column (`GENERATED ALWAYS AS (...)`), so exporting one made every restore of the dump fail. The ActiveRecord generator and `--from-db` now detect these columns (`Column#virtual?`, `information_schema.columns`), and an existing entry that would export one is replaced on the next run. An entry that already has `ignore: true` is kept as written. `DbIntrospector::Column` gains `generated`.
+
 ## [2.0.0] - 2026-11-22
 
 ### Added

@@ -40,6 +40,12 @@ module Exwiw
         name VARCHAR(255),
         PRIMARY KEY (organization_id, location_id)
       );
+      CREATE TABLE #{PREFIX}_lines (
+        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        quantity INT NOT NULL,
+        unit_price INT NOT NULL,
+        total INT GENERATED ALWAYS AS (quantity * unit_price) VIRTUAL
+      );
     SQL
 
     POSTGRESQL_DDL = <<~SQL
@@ -66,9 +72,16 @@ module Exwiw
         name CHARACTER VARYING(255),
         PRIMARY KEY (organization_id, location_id)
       );
+      CREATE TABLE #{PREFIX}_lines (
+        id BIGSERIAL PRIMARY KEY,
+        quantity INTEGER NOT NULL,
+        unit_price INTEGER NOT NULL,
+        total INTEGER GENERATED ALWAYS AS (quantity * unit_price) STORED
+      );
     SQL
 
     DROP_SQL = <<~SQL
+      DROP TABLE IF EXISTS #{PREFIX}_lines;
       DROP TABLE IF EXISTS #{PREFIX}_orders;
       DROP TABLE IF EXISTS #{PREFIX}_keyless;
       DROP TABLE IF EXISTS #{PREFIX}_composites;
@@ -166,6 +179,49 @@ module Exwiw
 
           expect(config_for("#{prefix}_shops")["columns"])
             .to eq([{ "name" => "id" }, { "name" => "name" }])
+        end
+
+        it "emits a generated column as ignored, since no INSERT can set it" do
+          generate
+
+          total = config_for("#{prefix}_lines")["columns"].find { |c| c["name"] == "total" }
+          expect(total).to eq(TableColumn.generated_entry("total").transform_keys(&:to_s))
+        end
+
+        it "emits a generated column as ignored when safe mode is off too" do
+          generate(safe_new_columns: false)
+
+          expect(config_for("#{prefix}_lines")["columns"].last)
+            .to eq(TableColumn.generated_entry("total").transform_keys(&:to_s))
+        end
+
+        it "ignores a generated column that an existing config still extracts" do
+          write_config("#{prefix}_lines", {
+            "name" => "#{prefix}_lines",
+            "primary_key" => "id",
+            "belongs_tos" => [],
+            "columns" => %w[id quantity unit_price total].map { |name| { "name" => name } },
+          })
+
+          generate
+
+          total = config_for("#{prefix}_lines")["columns"].find { |c| c["name"] == "total" }
+          expect(total).to eq(TableColumn.generated_entry("total").transform_keys(&:to_s))
+        end
+
+        it "keeps the comment of a generated column already ignored by hand" do
+          hand_written = { "name" => "total", "comment" => "computed by the database", "ignore" => true }
+          write_config("#{prefix}_lines", {
+            "name" => "#{prefix}_lines",
+            "primary_key" => "id",
+            "belongs_tos" => [],
+            "columns" => %w[id quantity unit_price].map { |name| { "name" => name } } + [hand_written],
+          })
+
+          generate
+
+          total = config_for("#{prefix}_lines")["columns"].find { |c| c["name"] == "total" }
+          expect(total).to eq(hand_written)
         end
 
         it "emits a composite-primary-key table as unsupported and ignored" do
