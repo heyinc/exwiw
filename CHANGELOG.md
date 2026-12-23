@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **An `OR` in a table's `filter` no longer exports rows outside the scope.** The filter was joined to the other conditions with `AND` without parentheses, so `"posts.state = 'open' OR posts.state = 'done'"` applied the scope only to the first half and exported other tenants' `done` rows. The MySQL, PostgreSQL and SQLite adapters now put each filter in parentheses. Dumps made with such a filter should be checked for rows outside the scope.
+
 ## [2.1.1] - 2026-12-23
 
 ### Fixed

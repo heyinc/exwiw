@@ -418,7 +418,7 @@ module Exwiw
           let(:sql) { adapter.compile_ast(build_select_users_ast("users.id > 1")) }
 
           it "builds sql" do
-            expect(sql).to eq("SELECT users.id, CONCAT('masked', users.id), CASE WHEN users.email IS NOT NULL THEN CONCAT('masked', users.id, '@example.com') ELSE NULL END, users.shop_id, users.updated_at, users.created_at FROM users WHERE users.shop_id = 1 AND users.id > 1")
+            expect(sql).to eq("SELECT users.id, CONCAT('masked', users.id), CASE WHEN users.email IS NOT NULL THEN CONCAT('masked', users.id, '@example.com') ELSE NULL END, users.shop_id, users.updated_at, users.created_at FROM users WHERE users.shop_id = 1 AND (users.id > 1\n)")
           end
         end
 
@@ -445,7 +445,7 @@ module Exwiw
 
           it "builds sql" do
             expect(sql).to eq(
-              "SELECT order_items.id, order_items.quantity, order_items.order_id, order_items.product_id, order_items.updated_at, order_items.created_at FROM order_items JOIN orders ON order_items.order_id = orders.id AND orders.shop_id = 1 WHERE order_items.id > 1"
+              "SELECT order_items.id, order_items.quantity, order_items.order_id, order_items.product_id, order_items.updated_at, order_items.created_at FROM order_items JOIN orders ON order_items.order_id = orders.id AND orders.shop_id = 1 WHERE (order_items.id > 1\n)"
             )
           end
         end
@@ -455,7 +455,7 @@ module Exwiw
 
           it "builds sql" do
             expect(sql).to eq(
-              "SELECT order_items.id, order_items.quantity, order_items.order_id, order_items.product_id, order_items.updated_at, order_items.created_at FROM order_items JOIN orders ON order_items.order_id = orders.id AND orders.shop_id = 1 AND orders.id > 1"
+              "SELECT order_items.id, order_items.quantity, order_items.order_id, order_items.product_id, order_items.updated_at, order_items.created_at FROM order_items JOIN orders ON order_items.order_id = orders.id AND orders.shop_id = 1 AND (orders.id > 1\n)"
             )
           end
         end
@@ -465,7 +465,7 @@ module Exwiw
 
           it "builds sql" do
             expect(sql).to eq(
-              "SELECT order_items.id, order_items.quantity, order_items.order_id, order_items.product_id, order_items.updated_at, order_items.created_at FROM order_items JOIN orders ON order_items.order_id = orders.id AND orders.shop_id = 1 AND orders.id > 1 WHERE order_items.id > 3"
+              "SELECT order_items.id, order_items.quantity, order_items.order_id, order_items.product_id, order_items.updated_at, order_items.created_at FROM order_items JOIN orders ON order_items.order_id = orders.id AND orders.shop_id = 1 AND (orders.id > 1\n) WHERE (order_items.id > 3\n)"
             )
           end
         end
@@ -598,6 +598,16 @@ module Exwiw
           let(:results) { adapter.execute(build_select_users_ast("users.id > 1")).to_a }
 
           it "returns correct results" do
+            expect(results).to eq([
+              ["2", "masked2", "masked2@example.com", "1", "2025-01-01 00:00:00.000000", "2025-01-01 00:00:00.000000"],
+            ])
+          end
+        end
+
+        context "select query with an OR filter ending in a line comment" do
+          let(:results) { adapter.execute(build_select_users_ast("users.id = 2 OR users.shop_id = 2 -- comment")).to_a }
+
+          it "keeps the scope condition on every row" do
             expect(results).to eq([
               ["2", "masked2", "masked2@example.com", "1", "2025-01-01 00:00:00.000000", "2025-01-01 00:00:00.000000"],
             ])

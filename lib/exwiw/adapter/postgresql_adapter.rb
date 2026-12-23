@@ -436,8 +436,9 @@ module Exwiw
       end
 
       private def compile_where_condition(where_clause, table_name)
-        # Use as it is if it's a raw query
-        return where_clause if where_clause.is_a?(String)
+        # A raw `filter` is joined to other conditions with AND, so an OR in it must
+        # not split them. The newline keeps a trailing `--` comment off the `)`.
+        return "(#{where_clause}\n)" if where_clause.is_a?(String)
 
         key = qualified_name(table_name, where_clause.column_name)
 
