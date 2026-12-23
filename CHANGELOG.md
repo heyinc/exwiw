@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **The MySQL schema dump no longer needs the `LOCK TABLES` privilege.** `mysqldump` locks each table it reads unless told otherwise, so a source user granted only `SELECT`, `INSERT`, `UPDATE` and `DELETE` failed with error 1044 before any data was read. The dump reads only table definitions, so exwiw now passes `--skip-lock-tables`.
+- **The MySQL schema dump no longer needs the `LOCK TABLES` privilege.** `mysqldump` locks each table it reads unless told otherwise, so a source user granted only `SELECT`, `INSERT`, `UPDATE` and `DELETE` failed with error 1044 before any data was read. The dump reads only table definitions, so exwiw now passes `--skip-lock-tables`. Such a user still needs `SHOW VIEW` when the database has views, and its schema file has no triggers unless it also has `TRIGGER` (see README).
 
 ## [2.1.0] - 2026-12-08
 

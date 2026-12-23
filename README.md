@@ -79,6 +79,8 @@ exwiw writes no `DELETE` statements. Import into an empty database, or clear the
 
 The schema file is rewritten so that running it again is harmless (`IF NOT EXISTS`, and PostgreSQL constraints and triggers that are skipped if they already exist). For MySQL, `DEFINER` clauses are removed so that a managed MySQL instance accepts the views and triggers.
 
+For MySQL, the source user needs `SELECT` on the tables, and `SHOW VIEW` if the database has views; without `SHOW VIEW`, `mysqldump` fails with error 1142. MySQL shows a trigger only to a user with the `TRIGGER` privilege on its table, so without it `mysqldump` leaves the triggers out of the schema file and reports no error.
+
 MySQL data files turn off foreign key checks (`FOREIGN_KEY_CHECKS=0`). PostgreSQL data files set `session_replication_role = 'replica'`, which turns off both foreign key checks and triggers. This setting needs superuser (`rds_superuser` on RDS); without it a `WARNING` is printed and triggers fire. The setting stays on for the rest of the connection, so run `SET session_replication_role = 'origin'` if you keep using that connection. SQLite loads with its triggers active.
 
 On PostgreSQL, extensions that only exist to run a managed instance (`google_vacuum_mgmt`, `google_columnar_engine`, `google_db_advisor`) are left out of the dump, because a database outside that platform cannot create them. Other extensions are kept, and are skipped with a warning when the target cannot create them.
