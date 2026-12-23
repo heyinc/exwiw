@@ -116,6 +116,7 @@ module Exwiw
           '--skip-comments',
           '--skip-set-charset',
           '--no-tablespaces', # skip tablespace query that requires PROCESS privilege (unavailable on managed MySQL like RDS)
+          '--skip-lock-tables',
           *gtid_flags,
           *ssl_flags,
           '--compact',

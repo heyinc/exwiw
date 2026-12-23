@@ -234,6 +234,11 @@ module Exwiw
             expect(@captured_cmd).to include('--no-tablespaces')
           end
 
+          it "includes --skip-lock-tables" do
+            adapter.dump_schema([shops_table(adapter_name)], schema_path)
+            expect(@captured_cmd).to include('--skip-lock-tables')
+          end
+
           it "passes no TLS flags by default" do
             adapter.dump_schema([shops_table(adapter_name)], schema_path)
             expect(@captured_cmd.grep(/ssl/)).to be_empty
@@ -286,6 +291,11 @@ module Exwiw
             tables = [shops_table(adapter_name)]
             adapter.dump_schema(tables, schema_path)
             expect(@captured_cmd).to include('--no-tablespaces')
+          end
+
+          it "includes --skip-lock-tables" do
+            adapter.dump_schema([shops_table(adapter_name)], schema_path)
+            expect(@captured_cmd).to include('--skip-lock-tables')
           end
 
           it "passes no TLS flags by default" do

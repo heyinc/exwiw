@@ -82,6 +82,9 @@ jobs:
       - name: Run exwiw (from clean target DB)
         run: e2e/test_with_mysql_from_clean.sh
 
+      - name: Run exwiw (source user with only DML grants)
+        run: e2e/test_with_mysql_dml_only_user.sh
+
       - name: Run exwiw (scope-column mode, materialized scope id-sets)
         run: e2e/test_with_mysql_scope.sh
 
