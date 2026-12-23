@@ -1437,7 +1437,7 @@ RSpec.describe Exwiw::QueryAstBuilder do
         comments.filter = 'comments.id > 0'
         sql = compiled('comments')
 
-        expect(sql).to end_with("ON comments.id = exwiw_scope_ids_0.exwiw_scope_id WHERE comments.id > 0")
+        expect(sql).to end_with("ON comments.id = exwiw_scope_ids_0.exwiw_scope_id WHERE (comments.id > 0\n)")
         expect(sql.scan('comments.id > 0').size).to eq(1)
       end
 
@@ -1971,7 +1971,7 @@ RSpec.describe Exwiw::QueryAstBuilder do
 
       it 'keeps the referencer filter, with IS NOT NULL appended last' do
         expect(sqlite_adapter.compile_ast(build('users'))).to eq(
-          "SELECT users.id, users.name FROM users JOIN (SELECT DISTINCT exwiw_scope_src_0.user_id AS exwiw_scope_id FROM (SELECT customers.user_id FROM customers WHERE customers.business_entity_id = 'be1' AND customers.deleted_at IS NULL AND customers.user_id IS NOT NULL) AS exwiw_scope_src_0) AS exwiw_scope_ids_0 ON users.id = exwiw_scope_ids_0.exwiw_scope_id"
+          "SELECT users.id, users.name FROM users JOIN (SELECT DISTINCT exwiw_scope_src_0.user_id AS exwiw_scope_id FROM (SELECT customers.user_id FROM customers WHERE customers.business_entity_id = 'be1' AND (customers.deleted_at IS NULL\n) AND customers.user_id IS NOT NULL) AS exwiw_scope_src_0) AS exwiw_scope_ids_0 ON users.id = exwiw_scope_ids_0.exwiw_scope_id"
         )
       end
     end
@@ -2990,7 +2990,7 @@ RSpec.describe Exwiw::QueryAstBuilder do
       expect(sqlite_adapter.compile_ast(build('activities', batch_ids: %w[7]))).to eq(
         'SELECT activities.id, activities.customer_id, activities.happened_at FROM activities ' \
         "JOIN customers ON activities.customer_id = customers.id AND customers.id = '7' " \
-        'WHERE activities.happened_at > 0'
+        "WHERE (activities.happened_at > 0\n)"
       )
     end
 
