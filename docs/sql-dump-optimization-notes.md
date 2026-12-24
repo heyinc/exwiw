@@ -194,9 +194,7 @@ Two MySQL specifics differ from the pg path:
   before the next query on the connection, or it raises "Commands out of sync".
   `stream_rows` drains the remainder (re-entering `res.each`, which continues
   from where it stopped) if the consumer block raises, so the connection stays
-  usable for the next table. `trilogy` has no streaming cursor
-  (no `QUERY_FLAGS_STREAMING`), so it buffers and yields — parity, no memory
-  win; trilogy is a test-only driver, production uses mysql2.
+  usable for the next table.
 
 Measured in **isolated fresh processes** (one per path), 200k rows / ~40.7 MB
 output:
@@ -210,6 +208,29 @@ So peak drops ~**290 MB (~85%)**, now just above the 40.7 MB output — the same
 shape as the pg result. Speed is unchanged-to-faster (the materialize path also
 builds the whole array first). `bench_sql_dump.rb` Part B now shows the delta
 for mysql too (it was equivalent before, when mysql still materialized).
+
+`trilogy` cannot stream: its C extension reads the whole result set into Ruby
+before returning it. There, `MysqlAdapter::KeySlicedResult` reads the primary keys
+of the matching rows, then runs the extraction query once per 1,000 keys with
+`<table>.<pk> IN (...)` added.
+
+- The original joins and filters stay in every slice, so a slice can only return
+  rows the single query would. They are cheap to repeat when the scope id sets are
+  materialized; without the `CREATE TEMPORARY TABLES` privilege each slice evaluates
+  them inline again.
+- The keys are the one part that grows with the table. Staging them in a
+  temporary table would bound that too, but `CREATE TABLE ... SELECT` locks the
+  rows it reads under REPEATABLE READ, for as long as the whole scan takes.
+- Slices are separate statements, so the rows are not one snapshot. A row deleted
+  in between is left out and logged as a warning.
+- The table is read whole unless its real primary key is the configured one, a
+  single integer or string column: other types may not compare equal to their own
+  text, and any other column may be neither unique nor indexed. So is a table with a
+  window function in a `raw_sql`, whose result depends on seeing every row.
+
+Peak RSS through the CLI, 480k of 600k rows / ~260 MB output, MySQL 9: **133 MB**,
+against 965 MB for reading the table whole and 85 MB for `mysql2`. Slicing takes 5-15%
+longer than reading it whole.
 
 Implemented for **sqlite** too, closing hotspot #1 for all three SQL adapters.
 `SqliteAdapter#execute` no longer returns `connection.execute(sql)` (which
@@ -261,9 +282,9 @@ materialized).
 
 There is no remaining materialization hotspot in the SQL dump path: peak RSS is
 now bounded (well below the output size) and independent of table size for every
-SQL adapter, the same property the MongoDB streaming work achieved. The
-`trilogy` driver still buffers (it has no streaming cursor flag), but it is a
-test-only driver — production mysql uses mysql2.
+SQL adapter, the same property the MongoDB streaming work achieved. The exception
+is mysql through `trilogy`, which holds the primary keys of the table being extracted,
+or all its rows when it cannot be sliced.
 
 ## Methodology notes
 

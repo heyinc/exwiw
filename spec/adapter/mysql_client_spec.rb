@@ -1,21 +1,19 @@
 require 'spec_helper'
-require 'bigdecimal'
-require 'date'
 
 module Exwiw
   module Adapter
     RSpec.describe MysqlClient do
-      describe '.stringify_value' do
+      describe '.normalize_encoding' do
         it 'keeps nil and strings as-is' do
-          expect(MysqlClient.stringify_value(nil)).to be_nil
-          expect(MysqlClient.stringify_value('hello')).to eq('hello')
+          expect(MysqlClient.normalize_encoding(nil)).to be_nil
+          expect(MysqlClient.normalize_encoding('hello')).to eq('hello')
         end
 
         it 're-tags ASCII-8BIT strings (binary-collation columns) as UTF-8 without changing bytes' do
           utf8_bytes = 'あ'.encode('UTF-8')
           binary = utf8_bytes.dup.force_encoding(Encoding::ASCII_8BIT)
 
-          result = MysqlClient.stringify_value(binary)
+          result = MysqlClient.normalize_encoding(binary)
 
           expect(result.encoding).to eq(Encoding::UTF_8)
           expect(result.bytes).to eq(utf8_bytes.bytes)
@@ -25,22 +23,7 @@ module Exwiw
 
         it 'leaves already-UTF-8 strings untouched' do
           str = 'すでにUTF-8'
-          expect(MysqlClient.stringify_value(str).encoding).to eq(Encoding::UTF_8)
-        end
-
-        it 'renders numbers as their literal text' do
-          expect(MysqlClient.stringify_value(42)).to eq('42')
-          expect(MysqlClient.stringify_value(BigDecimal('0.123e1'))).to eq('1.23')
-        end
-
-        it 'renders Time / Date in MySQL literal form (matching mysql2 cast: false)' do
-          expect(MysqlClient.stringify_value(Time.new(2025, 1, 2, 3, 4, 5))).to eq('2025-01-02 03:04:05')
-          expect(MysqlClient.stringify_value(Date.new(2025, 1, 2))).to eq('2025-01-02')
-        end
-
-        it 'renders booleans the way MySQL stores them' do
-          expect(MysqlClient.stringify_value(true)).to eq('1')
-          expect(MysqlClient.stringify_value(false)).to eq('0')
+          expect(MysqlClient.normalize_encoding(str).encoding).to eq(Encoding::UTF_8)
         end
       end
 
@@ -167,24 +150,24 @@ module Exwiw
           )
         end
 
-        # The seeded data exercises ints, strings, and datetimes, so the two
-        # drivers' normalized rows must come out equivalent. The only allowed
-        # divergence is an all-zero fractional part on a DATETIME(N) column
-        # (mysql2 echoes the raw ".000000", trilogy's Time has no fraction to
-        # render) — normalized away below since both re-insert identically.
-        def strip_zero_fraction(rows)
-          rows.map { |row| row.map { |v| v.is_a?(String) ? v.sub(/\.0+\z/, '') : v } }
-        end
-
-        it 'returns equivalent fields and rows for a SELECT regardless of driver' do
+        it 'returns the same fields and rows for a SELECT regardless of driver' do
           sql = 'SELECT * FROM shops ORDER BY id'
 
           mysql2_result = MysqlClient.new(connection_config, driver: :mysql2).query(sql)
           trilogy_result = MysqlClient.new(connection_config, driver: :trilogy).query(sql)
 
           expect(trilogy_result.fields).to eq(mysql2_result.fields)
-          expect(strip_zero_fraction(trilogy_result.rows)).to eq(strip_zero_fraction(mysql2_result.rows))
+          expect(trilogy_result.rows).to eq(mysql2_result.rows)
           expect(mysql2_result.rows).not_to be_empty
+        end
+
+        it 'returns the text the server sent for values Ruby types cannot represent' do
+          client = MysqlClient.new(connection_config, driver: :trilogy)
+          client.query("SET SESSION sql_mode = ''")
+          client.query('CREATE TEMPORARY TABLE raw_values (d DATE, t TIME)')
+          client.query("INSERT INTO raw_values VALUES ('0000-00-00', '-01:02:03'), ('2026-00-00', '25:00:00')")
+
+          expect(client.query('SELECT * FROM raw_values').rows).to eq([%w[0000-00-00 -01:02:03], %w[2026-00-00 25:00:00]])
         end
 
         # #stream_rows must hand back the same rows #query buffers (the dump's

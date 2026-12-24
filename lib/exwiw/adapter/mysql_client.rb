@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'date'
-
 module Exwiw
   module Adapter
     # Thin wrapper over the MySQL driver so MysqlAdapter does not care whether the
@@ -9,11 +7,10 @@ module Exwiw
     # SELECT / EXPLAIN queries, so both drivers are normalized to the same shape:
     # rows as arrays of String|nil plus the column names.
     #
-    # Values are normalized to strings to match mysql2's `cast: false` mode, where
-    # every column comes back as a raw string and is quoted uniformly downstream
-    # (see MysqlAdapter#escape_value). mysql2 already returns strings in that mode;
-    # trilogy always casts to Ruby types (Integer / BigDecimal / Time / Date / ...),
-    # so its values are stringified back into the same literal form here.
+    # Both drivers run with casting off, so every value is the text the server sent
+    # and is quoted uniformly downstream (see MysqlAdapter#escape_value). Ruby types
+    # cannot represent every MySQL value: a zero date, or a TIME that is negative or
+    # above 24 hours, would not survive the round trip.
     class MysqlClient
       # Immutable value object: a query's column names and its rows.
       Result = Data.define(:fields, :rows)
@@ -62,30 +59,6 @@ module Exwiw
         end
       end
 
-      # Render a driver-returned value as the raw string mysql2's `cast: false`
-      # would have produced, so trilogy's typed values quote identically.
-      def self.stringify_value(value)
-        case value
-        when nil then nil
-        when String then normalize_encoding(value)
-        when Time
-          # Emit fractional seconds only when present. A Time can't tell us the
-          # column's declared precision, so a zero fraction on a DATETIME(6)
-          # column comes out as "...:00" here whereas mysql2's `cast: false`
-          # echoes the raw "...:00.000000"; both re-insert to the same instant.
-          value.nsec.zero? ? value.strftime('%Y-%m-%d %H:%M:%S') : value.strftime('%Y-%m-%d %H:%M:%S.%6N')
-        when Date then value.strftime('%Y-%m-%d')
-        when true then '1'
-        when false then '0'
-        else
-          if defined?(BigDecimal) && value.is_a?(BigDecimal)
-            value.to_s('F')
-          else
-            value.to_s
-          end
-        end
-      end
-
       # Re-tag a value string as UTF-8 when it comes back as ASCII-8BIT (BINARY).
       # Both drivers tag values from binary-collation / VARBINARY / BLOB columns
       # as ASCII-8BIT even when the bytes are really UTF-8 text. When exwiw runs
@@ -96,7 +69,7 @@ module Exwiw
       # (Encoding::UndefinedConversionError). Re-tagging makes that write a
       # UTF-8 -> UTF-8 no-op; only the tag changes, the bytes pass through.
       def self.normalize_encoding(str)
-        return str unless str.encoding == Encoding::ASCII_8BIT
+        return str if str.nil? || str.encoding != Encoding::ASCII_8BIT
 
         str.dup.force_encoding(Encoding::UTF_8)
       end
@@ -123,11 +96,11 @@ module Exwiw
 
           # mysql2 frees the MYSQL_RES once every row is fetched; #fields after that is a use-after-free.
           fields = res.fields
-          rows = res.to_a.map { |row| row.map { |value| self.class.stringify_value(value) } }
+          rows = res.to_a.map { |row| row.map { |value| self.class.normalize_encoding(value) } }
           Result.new(fields, rows)
         when :trilogy
-          res = raw.query(sql)
-          rows = res.rows.map { |row| row.map { |value| self.class.stringify_value(value) } }
+          res = raw.query_with_flags(sql, Trilogy::QUERY_FLAGS_NONE)
+          rows = res.rows.map { |row| row.map { |value| self.class.normalize_encoding(value) } }
           Result.new(res.fields, rows)
         else
           raise "Unsupported MySQL driver: #{@driver.inspect}"
@@ -146,9 +119,8 @@ module Exwiw
       # block raises mid-stream we drain the remaining rows so the same
       # connection is still usable for the next table's query.
       #
-      # trilogy has no streaming cursor (no QUERY_FLAGS_STREAMING), so it buffers
-      # the result and yields from it — parity, but without the memory win (the
-      # same situation as the sqlite adapter).
+      # trilogy reads the whole result set before returning, so it buffers here.
+      # MysqlAdapter keeps each of its results small instead; see KeySlicedResult.
       #
       # @param sql [String]
       # @yieldparam row [Array<String|nil>]
@@ -159,7 +131,7 @@ module Exwiw
         when :mysql2
           res = raw.query(sql, cast: false, as: :array, stream: true, cache_rows: false)
           begin
-            res.each { |row| yield row.map { |value| self.class.stringify_value(value) } }
+            res.each { |row| yield row.map { |value| self.class.normalize_encoding(value) } }
           rescue StandardError
             begin
               res.each { |_row| } # drain the remainder so the connection stays usable
@@ -169,7 +141,7 @@ module Exwiw
             raise
           end
         when :trilogy
-          raw.query(sql).rows.each { |row| yield row.map { |value| self.class.stringify_value(value) } }
+          raw.query_with_flags(sql, Trilogy::QUERY_FLAGS_NONE).rows.each { |row| yield row.map { |value| self.class.normalize_encoding(value) } }
         else
           raise "Unsupported MySQL driver: #{@driver.inspect}"
         end

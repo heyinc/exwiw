@@ -194,6 +194,9 @@ module Exwiw
     class Select
       attr_reader :from_table_name, :columns, :where_clauses, :join_clauses, :select_all
 
+      # The column identifying a row of from_table_name, or nil when the query does not carry one.
+      attr_accessor :primary_key
+
       def initialize
         @from_table_name = nil
         @columns = []
