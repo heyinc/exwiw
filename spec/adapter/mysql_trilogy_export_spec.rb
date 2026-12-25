@@ -7,24 +7,8 @@ module Exwiw
   # export, and assert the generated insert-* files match the committed mysql
   # snapshot (which was produced with the mysql2 driver). This proves the dump is
   # the same regardless of which MySQL driver exwiw connected through.
-  #
-  # The only normalized difference is trailing-zero formatting inside quoted
-  # numeric / datetime literals: mysql2's `cast: false` echoes the raw column text
-  # (`'30.00'`, `'...00:00:00.000000'`), while trilogy casts to BigDecimal / Time
-  # and we re-stringify, dropping insignificant trailing zeros (`'30.0'`,
-  # `'...00:00:00'`). Both re-insert to the same value. The normalization is
-  # applied to BOTH sides, so it can only hide that specific formatting gap — a
-  # genuine data difference would still fail the comparison.
   RSpec.describe "exporting MySQL via the trilogy driver" do
     snapshot_dir = "spec/insert_output_snapshots/mysql"
-
-    def canonicalize(sql)
-      sql.gsub(/(\d+)\.(\d+)'/) do
-        int = Regexp.last_match(1)
-        frac = Regexp.last_match(2).sub(/0+\z/, "")
-        frac.empty? ? "#{int}'" : "#{int}.#{frac}'"
-      end
-    end
 
     let(:connection_config) do
       ConnectionConfig.new(
@@ -49,6 +33,7 @@ module Exwiw
       # does not open a connection), otherwise this test would silently re-run the
       # mysql2 path and prove nothing.
       expect(Adapter::MysqlClient.new(connection_config).driver).to eq(:trilogy)
+      expect(Adapter::MysqlAdapter::KeySlicedResult).to receive(:new).at_least(:once).and_call_original
 
       runner = Runner.new(
         **runner_inputs(connection_config: connection_config, schema_dir: "e2e/mysql-schema"),
@@ -67,8 +52,8 @@ module Exwiw
 
       snapshot_paths.each do |snapshot_path|
         basename = File.basename(snapshot_path)
-        actual = canonicalize(File.read(File.join(@output_dir, basename)))
-        expected = canonicalize(File.read(snapshot_path))
+        actual = File.read(File.join(@output_dir, basename))
+        expected = File.read(snapshot_path)
         expect(actual).to eq(expected), "trilogy export differs from the mysql snapshot in #{basename}"
       end
     end

@@ -55,6 +55,48 @@ module Exwiw
         end
       end
 
+      # StreamingResult for a driver that cannot stream (trilogy reads a whole
+      # result set into Ruby before returning it). It first reads the primary keys
+      # of the matching rows, then the rows one slice of keys at a time, so only
+      # the keys grow with the table.
+      #
+      # Each slice is the original query narrowed by primary key, so a row deleted
+      # or moved out of scope since the keys were read is left out.
+      class KeySlicedResult < StreamingResult
+        SLICE_SIZE = 1_000
+
+        # Types whose text in an `IN` list matches exactly the row it came from.
+        KEY_TYPES = %w[tinyint smallint mediumint int bigint char varchar].freeze
+
+        # @param slice_sql [Proc] compiles the data query for an Array of keys
+        def initialize(client:, key_sql:, slice_sql:, count_sql:, table_name:, logger:)
+          super(client: client, data_sql: nil, count_sql: count_sql)
+          @key_sql = key_sql
+          @slice_sql = slice_sql
+          @table_name = table_name
+          @logger = logger
+        end
+
+        def each(&block)
+          return enum_for(:each) { size } unless block_given?
+
+          keys = @client.stream_rows(@key_sql).map(&:first)
+          row_count = 0
+          # A join can repeat a key; its slice returns every repeated row.
+          keys.uniq.each_slice(SLICE_SIZE) do |slice|
+            @client.stream_rows(@slice_sql.call(slice)) do |row|
+              row_count += 1
+              block.call(row)
+            end
+          end
+
+          if row_count < keys.size
+            @logger.warn("  #{@table_name}: #{keys.size - row_count} row(s) were deleted or left the scope during the extraction.")
+          end
+          self
+        end
+      end
+
       def build_query(table, dump_target, table_by_name, self_ancestors: true)
         Exwiw::QueryAstBuilder.run(table.name, table_by_name, dump_target, @logger, self_ancestors: self_ancestors)
       end
@@ -62,16 +104,41 @@ module Exwiw
       def execute(query_ast)
         data_sql = nil
         count_sql = nil
+        key_sql = nil
+        sliced = slice_by_key?(query_ast)
         # Count via the same FROM/JOIN/WHERE (projection replaced by COUNT(*)) so
         # the Runner can skip empty tables and log the row count without draining
         # the stream. See StreamingResult for why this is not a subquery wrap.
         with_scope_materialization do
           data_sql = commented_sql(query_ast)
           count_sql = "#{sql_query_comment(query_ast)} #{compile_ast(query_ast, count_only: true)}"
+          key_sql = "#{sql_query_comment(query_ast)} #{compile_ast(query_ast, key_only: true)}" if sliced
+        end
+
+        if sliced
+          @logger.debug("  Executing SQL (in primary key slices): \n#{data_sql}")
+          slice_sql = lambda do |keys|
+            with_scope_materialization { "#{sql_query_comment(query_ast)} #{compile_ast(query_ast, keys: keys)}" }
+          end
+          return KeySlicedResult.new(client: connection, key_sql: key_sql, slice_sql: slice_sql, count_sql: count_sql,
+                                     table_name: query_ast.from_table_name, logger: @logger)
         end
 
         @logger.debug("  Executing SQL (streaming): \n#{data_sql}")
         StreamingResult.new(client: connection, data_sql: data_sql, count_sql: count_sql)
+      end
+
+      private def slice_by_key?(query_ast)
+        return false unless query_ast.primary_key && connection.driver == :trilogy
+        # A window function would start over in every slice.
+        return false if query_ast.columns.any? { |c| c.is_a?(Exwiw::QueryAst::ColumnValue::RawSql) && c.value.match?(/\bOVER\b/i) }
+
+        # The configured primary_key can be a column that is not unique or not indexed.
+        keys = connection.query(<<~SQL).rows
+          SELECT column_name, data_type FROM information_schema.columns
+          WHERE table_schema = DATABASE() AND table_name = #{escape_value(query_ast.from_table_name)} AND column_key = 'PRI'
+        SQL
+        keys.size == 1 && keys[0][0] == query_ast.primary_key && KeySlicedResult::KEY_TYPES.include?(keys[0][1])
       end
 
       def explain(query_ast, verbosity: nil)
@@ -179,7 +246,9 @@ module Exwiw
       #   projected columns (used by StreamingResult#size). Safe because exwiw's
       #   extraction queries have no DISTINCT/GROUP BY/LIMIT, so the count does
       #   not depend on the projection.
-      def compile_ast(query_ast, count_only: false)
+      # @param key_only [Boolean] project the primary key alone.
+      # @param keys [Array<String>, nil] narrow the rows to these primary keys.
+      def compile_ast(query_ast, count_only: false, key_only: false, keys: nil)
         raise NotImplementedError unless query_ast.is_a?(Exwiw::QueryAst::Select)
 
         # Lift scope id-set clauses (reverse_scope UNION / forward cascade /
@@ -190,6 +259,8 @@ module Exwiw
         sql = "SELECT "
         sql += if count_only
                  "COUNT(*)"
+               elsif key_only
+                 qualified_name(query_ast.from_table_name, query_ast.primary_key)
                elsif query_ast.select_all
                  # A lifted scope JOIN brings a derived table into FROM, so a bare
                  # `*` would also project its column. Qualify to this table's own.
@@ -220,6 +291,9 @@ module Exwiw
           sql += " #{compile_scope_join(query_ast.from_table_name, where_clause, idx)}"
         end
 
+        if keys
+          plain_where_clauses += [Exwiw::QueryAst::WhereClause.new(column_name: query_ast.primary_key, operator: :eq, value: keys)]
+        end
         if plain_where_clauses.any?
           sql += " WHERE "
           sql += plain_where_clauses.map { |where| compile_where_condition(where, query_ast.from_table_name) }.join(' AND ')

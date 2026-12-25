@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **mysql: an export through `trilogy` no longer holds every row of a table in memory.** trilogy reads a whole result set into Ruby before returning it, so exwiw now reads the primary keys of the matching rows first, then the rows 1,000 keys at a time. The rows of a table can come out in a different order than before. A table is read whole unless its primary key is a single integer or string column, or when a `raw_sql` uses a window function. `mysql2` still streams a single query.
+
 ### Fixed
 
+- **mysql: `trilogy` exports the same values as `mysql2`.** Values went through Ruby types and back, which turned a zero date (`0000-00-00`) and a negative TIME into NULL and `25:00:00` into `2000-01-02 01:00:00`. exwiw now runs trilogy with casting off and writes the text the server sent.
 - **An `OR` in a table's `filter` no longer exports rows outside the scope.** The filter was joined to the other conditions with `AND` without parentheses, so `"posts.state = 'open' OR posts.state = 'done'"` applied the scope only to the first half and exported other tenants' `done` rows. The MySQL, PostgreSQL and SQLite adapters now put each filter in parentheses. Dumps made with such a filter should be checked for rows outside the scope.
 
 ## [2.1.1] - 2026-12-23

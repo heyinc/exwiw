@@ -384,6 +384,7 @@ module Exwiw
           ast.select_all!
         else
           ast.select(table.columns)
+          ast.primary_key = table.primary_key
         end
       end
     end
