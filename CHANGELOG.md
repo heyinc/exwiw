@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-25
+
 ### Changed
 
 - **mysql: an export through `trilogy` no longer holds every row of a table in memory.** trilogy reads a whole result set into Ruby before returning it, so exwiw now reads the primary keys of the matching rows first, then the rows 1,000 keys at a time. The rows of a table can come out in a different order than before. A table is read whole unless its primary key is a single integer or string column, or when a `raw_sql` uses a window function. `mysql2` still streams a single query.
