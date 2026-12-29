@@ -95,6 +95,22 @@ RSpec.describe Exwiw::BatchedExtraction do
     ])
   end
 
+  it 'resolves the ids of a batch table partway along the path within the scope' do
+    activity_orders = Exwiw::TableConfig.from_symbol_keys(
+      name: 'activity_orders', primary_key: 'id',
+      batch_scope: { table: 'activities' },
+      belongs_tos: [{ table_name: 'activities', foreign_key: 'activity_id' }],
+      columns: [{ name: 'id' }, { name: 'activity_id' }]
+    )
+    all_tables << activity_orders
+
+    key_query = batched(activity_orders).key_query_ast
+    expect(key_query.from_table_name).to eq('activities')
+    expect(key_query.join_clauses.map { |j| [j.join_table_name, j.where_clauses.map(&:to_h)] }).to eq([
+      ['customers', [{ column_name: 'tenant_id', operator: :eq, value: ['t1'] }]],
+    ])
+  end
+
   it 'streams every batch rows as one sequence' do
     rows = batched.to_a
 
