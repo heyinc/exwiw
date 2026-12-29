@@ -35,6 +35,7 @@ $MYSQL_CMD "${FROM_DATABASE_NAME}" <<'SQL'
 CREATE TABLE accounts (id INT PRIMARY KEY, tenant_id INT NOT NULL, name VARCHAR(64) NOT NULL);
 CREATE TABLE orders (id INT PRIMARY KEY, tenant_id INT NOT NULL, amount INT NOT NULL);
 CREATE TABLE order_lines (id INT PRIMARY KEY, order_id INT NOT NULL, qty INT NOT NULL);
+CREATE TABLE line_events (id INT PRIMARY KEY, order_line_id INT NOT NULL, state VARCHAR(16) NOT NULL);
 CREATE TABLE regions (id INT PRIMARY KEY, code VARCHAR(8) NOT NULL);
 CREATE TABLE attachments (id INT PRIMARY KEY, attachable_type VARCHAR(32) NOT NULL, attachable_id INT NOT NULL, label VARCHAR(64) NOT NULL);
 CREATE TABLE notes (id INT PRIMARY KEY, notable_type VARCHAR(32) NOT NULL, account_id INT, order_id INT, body VARCHAR(64) NOT NULL);
@@ -42,6 +43,7 @@ CREATE TABLE notes (id INT PRIMARY KEY, notable_type VARCHAR(32) NOT NULL, accou
 INSERT INTO accounts (id, tenant_id, name) VALUES (1, 1, 'acct-t1'), (2, 2, 'acct-t2');
 INSERT INTO orders (id, tenant_id, amount) VALUES (1, 1, 100), (2, 1, 200), (3, 2, 300), (4, 1, 400);
 INSERT INTO order_lines (id, order_id, qty) VALUES (1, 1, 5), (2, 2, 6), (3, 3, 7), (4, 4, 8);
+INSERT INTO line_events (id, order_line_id, state) VALUES (1, 1, 'packed'), (2, 2, 'packed'), (3, 3, 'packed'), (4, 4, 'packed'), (5, 1, 'shipped');
 INSERT INTO regions (id, code) VALUES (1, 'JP'), (2, 'US');
 INSERT INTO attachments (id, attachable_type, attachable_id, label) VALUES
   (1, 'Account', 1, 'acct-t1'),
@@ -65,6 +67,16 @@ ruby -rjson -e '
   config["batch_scope"] = { "table" => "orders", "size" => 2 }
   File.write(path, JSON.pretty_generate(config))
 ' "$SCHEMA_DIR/order_lines.json"
+# line_events is batched by order_lines, which carries no scope column itself.
+cat > "$SCHEMA_DIR/line_events.json" <<'JSON'
+{
+  "name": "line_events",
+  "primary_key": "id",
+  "batch_scope": { "table": "order_lines", "size": 2 },
+  "belongs_tos": [{ "table_name": "order_lines", "foreign_key": "order_line_id" }],
+  "columns": [{ "name": "id" }, { "name": "order_line_id" }, { "name": "state" }]
+}
+JSON
 
 export DATABASE_PASSWORD="rootpassword"
 bundle exec exe/exwiw \
@@ -124,6 +136,7 @@ echo "Verifying batched extraction..."
 # twice would have aborted the import on order_lines' primary key.
 check_count order_lines 3
 check_ids order_lines "1,2,4"
+check_ids line_events "1,2,4,5"
 check_count accounts 1
 check_ids accounts "1"
 check_count orders 3
@@ -143,5 +156,8 @@ check_log "Batch 2/2: 1 record(s), 3 so far"
 # literals — which MySQL still compares correctly against the INT key.
 check_log "JOIN orders ON order_lines.order_id = orders.id AND orders.id IN ('1', '2')"
 check_log "JOIN orders ON order_lines.order_id = orders.id AND orders.id = '4'"
+check_log "Extracting in 2 batch(es) of up to 2 order_lines.id value(s) (3 in scope)"
+check_log "JOIN order_lines ON line_events.order_line_id = order_lines.id AND order_lines.id IN ('1', '2')$"
+check_log "JOIN order_lines ON line_events.order_line_id = order_lines.id AND order_lines.id = '4'$"
 
 echo "✓ batch_scope extracted the same rows on mysql, one scope-id slice per query"

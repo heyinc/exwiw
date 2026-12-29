@@ -490,7 +490,8 @@ SELECT activities.* FROM activities
 
 - The exported rows are the same as without batching. The batch table's ids are sorted, so the output is the same on every run.
 - `size` defaults to 1000.
-- The batch table can be several hops up the path.
+- The batch table can be any table on the path, not only the one with the `scope_column`. For `order_items → orders → customers`, name `orders` when each customer has many orders. Its ids are fetched with the scope applied, and each batch joins only as far as `orders`.
+- A batch table that reaches the scope through several polymorphic `belongs_tos` is rejected.
 - A table with its own `scope_column` can name itself. This only helps when the scope column is indexed.
 - `batch_scope` requires scope-column mode, and a table narrowed by rule 1 or rule 2. Other cases are rejected before anything is written.
 - With `--output-format=copy`, all batches are held in memory at once. Use the default `INSERT` format for very large results.

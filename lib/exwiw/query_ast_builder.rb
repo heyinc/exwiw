@@ -1018,7 +1018,8 @@ module Exwiw
       arms = scoped_arms(table)
       if arms.size == 1 && arms.first.path
         arm = arms.first
-        build_scoped_join_clauses(arm.path, first_relation: arm.relation).each { |join_clause| ast.join(join_clause) }
+        path = @batch_ids ? path_to_batch_table(table, arm.path) : arm.path
+        build_scoped_join_clauses(path, first_relation: arm.relation).each { |join_clause| ast.join(join_clause) }
         ast.where(table.filter) if table.filter
         return ast
       elsif arms.size == 1 && !arms.first.relation.polymorphic?
@@ -1147,11 +1148,17 @@ module Exwiw
       )
     end
 
-    # The scoped table whose in-scope primary keys slice this table's extraction,
-    # or nil when it declares no `batch_scope`. Shapes are accepted only when
-    # every row the table keeps is selected through that table's scope filter —
-    # otherwise the unconstrained route would re-emit the same rows in every
-    # batch — so each rejection below explains itself to the config author.
+    # The batch ids were already resolved within the scope, so the hops past the
+    # batch table would only repeat that check in every batch.
+    private def path_to_batch_table(table, path)
+      path[0..path.index(table.batch_scope.table)]
+    end
+
+    # The table whose in-scope primary keys slice this table's extraction, or nil
+    # when it declares no `batch_scope`. Shapes are accepted only when every row
+    # the table keeps is selected through that table's in-scope rows. Otherwise
+    # the unconstrained route would re-emit the same rows in every batch, so each
+    # rejection below explains itself to the config author.
     def batch_scope_terminus!
       table = table_by_name.fetch(table_name)
       batch_scope = table.batch_scope
@@ -1179,13 +1186,7 @@ module Exwiw
       if terminus.primary_key.nil?
         raise ArgumentError, "#{prefix} table '#{terminus.name}' has no primary_key to slice the extraction by."
       end
-      unless directly_scoped?(terminus)
-        raise ArgumentError,
-              "#{prefix} table '#{terminus.name}' does not carry the scope column " \
-              "(#{resolved_scope_column(terminus) || 'none declared'}), so its in-scope ids cannot be " \
-              "resolved. Name the scoped table this table joins up to."
-      end
-      # A scope_exempt terminus carries the column but its own extraction query is
+      # A scope_exempt terminus is on the path but its own extraction query is
       # unfiltered, so the batches would substitute every tenant's ids for the
       # scope filter the unbatched join still applies.
       if scope_exempt?(terminus)
@@ -1212,10 +1213,18 @@ module Exwiw
       end
 
       path = arms.first.path
-      unless path.last == terminus.name
+      unless path.drop(1).include?(terminus.name)
         raise ArgumentError,
-              "#{prefix} table '#{terminus.name}' is not where '#{table.name}' reaches the scope " \
-              "(#{path.join(' -> ')}); name that path's scoped table, '#{path.last}'."
+              "#{prefix} table '#{terminus.name}' is not on the join path from '#{table.name}' to the scope " \
+              "(#{path.join(' -> ')}); name one of: #{path.drop(1).join(', ')}."
+      end
+
+      # Its own extraction keeps the rows of every arm, but this path joins only one.
+      if !directly_scoped?(terminus) && scoped_arms(terminus).size > 1
+        raise ArgumentError,
+              "#{prefix} table '#{terminus.name}' reaches the scope through several polymorphic arms, but " \
+              "'#{table.name}' joins only one of them (#{path.join(' -> ')}), so its ids would select " \
+              "different rows. Name that path's scoped table, '#{path.last}'."
       end
 
       terminus
@@ -1236,7 +1245,7 @@ module Exwiw
         )
       end
 
-      route = directly_scoped?(table) ? [] : scoped_arms(table).first.path.drop(1)
+      route = directly_scoped?(table) ? [] : path_to_batch_table(table, scoped_arms(table).first.path).drop(1)
       tree_tables_in(route).each do |tree|
         @logger.warn(
           "  #{table.name} is batched through #{tree}, which keeps the ancestors of its rows, but " \
@@ -1554,10 +1563,12 @@ module Exwiw
         hop_relation = idx.zero? ? first_relation : nil
         join_clause = build_scoped_join_clause(from_table, to_table, hop_relation)
 
-        # Only the final hop's to_table is directly scoped (the BFS stops there),
-        # so the scope filter rides on that join's where_clauses, compiled against
-        # join_table_name = the scoped ancestor.
-        if directly_scoped?(to_table)
+        # Only the final hop's to_table is directly scoped (the BFS stops there) or
+        # the batch table, so the scope filter or the batch ids ride on that join's
+        # where_clauses, compiled against join_table_name = that table.
+        if (batch_clause = batch_ids_clause(to_table))
+          join_clause.where_clauses.push batch_clause
+        elsif directly_scoped?(to_table)
           join_clause.where_clauses.push scope_where_clause(to_table)
         end
 

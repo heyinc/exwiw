@@ -2972,6 +2972,25 @@ RSpec.describe Exwiw::QueryAstBuilder do
       ])
     end
 
+    context 'when the batch table is partway along the path' do
+      before { activity_orders.batch_scope = Exwiw::BatchScope.from('table' => 'activities') }
+
+      it 'joins only as far as the batch table' do
+        expect(terminus('activity_orders').name).to eq('activities')
+        expect(sqlite_adapter.compile_ast(build('activity_orders', batch_ids: %w[7 9]))).to eq(
+          'SELECT activity_orders.id, activity_orders.activity_id FROM activity_orders ' \
+          "JOIN activities ON activity_orders.activity_id = activities.id AND activities.id IN ('7', '9')"
+        )
+      end
+
+      it 'keeps the whole path and the scope filter when the build is not batched' do
+        expect(build('activity_orders').join_clauses.map { |j| [j.join_table_name, j.where_clauses.map(&:to_h)] }).to eq([
+          ['activities', []],
+          ['customers', [{ column_name: 'tenant_id', operator: :eq, value: ['t1'] }]],
+        ])
+      end
+    end
+
     it 'keeps the scope filter when the build is not batched' do
       expect(build('activities').join_clauses.first.where_clauses.map(&:to_h)).to eq([
         { column_name: 'tenant_id', operator: :eq, value: ['t1'] },
@@ -3044,10 +3063,54 @@ RSpec.describe Exwiw::QueryAstBuilder do
         )
       end
 
-      it 'rejects a batch table that does not carry the scope column' do
+      it 'rejects a batch table below this table' do
         activities.batch_scope = Exwiw::BatchScope.from('table' => 'activity_orders')
         expect { terminus('activities') }.to raise_error(
-          ArgumentError, /'activity_orders' does not carry the scope column/
+          ArgumentError, /'activity_orders' is not on the join path from 'activities' to the scope/
+        )
+      end
+
+      it 'rejects a table without the scope column that names itself' do
+        activities.batch_scope = Exwiw::BatchScope.from('table' => 'activities')
+        expect { terminus('activities') }.to raise_error(
+          ArgumentError, /'activities' is not on the join path from 'activities' to the scope/
+        )
+      end
+
+      # Its extraction is unfiltered, so the batches would carry every tenant's ids.
+      it 'rejects a scope_exempt table partway along the path' do
+        activities.scope_exempt = true
+        activity_orders.batch_scope = Exwiw::BatchScope.from('table' => 'activities')
+        expect { terminus('activity_orders') }.to raise_error(
+          ArgumentError, /'activities' is exported in full.*every batch would reach outside the scope/
+        )
+      end
+
+      # Its extraction keeps the rows of both arms, but the join path of the
+      # batched table goes through only one of them.
+      it 'rejects a table partway along the path that reaches the scope through multiple polymorphic arms' do
+        other = Exwiw::TableConfig.from_symbol_keys(
+          name: 'other_scoped', primary_key: 'id', belongs_tos: [],
+          columns: [{ name: 'id' }, { name: 'tenant_id' }]
+        )
+        notes = Exwiw::TableConfig.from_symbol_keys(
+          name: 'notes', primary_key: 'id',
+          belongs_tos: [
+            { table_name: 'customers', foreign_key: 'notable_id', foreign_type: 'notable_type', type_value: 'Customer' },
+            { table_name: 'other_scoped', foreign_key: 'notable_id', foreign_type: 'notable_type', type_value: 'Other' },
+          ],
+          columns: [{ name: 'id' }, { name: 'notable_type' }, { name: 'notable_id' }]
+        )
+        note_lines = Exwiw::TableConfig.from_symbol_keys(
+          name: 'note_lines', primary_key: 'id',
+          batch_scope: { table: 'notes' },
+          belongs_tos: [{ table_name: 'notes', foreign_key: 'note_id' }],
+          columns: [{ name: 'id' }, { name: 'note_id' }]
+        )
+        all_tables.push(other, notes, note_lines)
+
+        expect { terminus('note_lines') }.to raise_error(
+          ArgumentError, /'notes' reaches the scope through several polymorphic arms/
         )
       end
 
@@ -3059,7 +3122,7 @@ RSpec.describe Exwiw::QueryAstBuilder do
         all_tables << other
         activities.batch_scope = Exwiw::BatchScope.from('table' => 'other_scoped')
         expect { terminus('activities') }.to raise_error(
-          ArgumentError, /is not where 'activities' reaches the scope \(activities -> customers\)/
+          ArgumentError, /is not on the join path from 'activities' to the scope \(activities -> customers\)/
         )
       end
 

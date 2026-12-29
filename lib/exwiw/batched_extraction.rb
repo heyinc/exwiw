@@ -109,8 +109,8 @@ module Exwiw
     def describe_plan
       "-- batch_scope: extracted in batches of up to #{batch_size} #{@terminus.name}." \
         "#{@terminus.primary_key} value(s). Each batch runs the query above with " \
-        "`#{@terminus.name}.#{@terminus.primary_key} IN (<batch ids>)` in place of the scope filter, " \
-        "over the ids of:"
+        "`#{@terminus.name}.#{@terminus.primary_key} IN (<batch ids>)` in place of the scope filter " \
+        "and any joins past #{@terminus.name}, over the ids of:"
     end
   end
 end

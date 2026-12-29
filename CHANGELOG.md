@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`batch_scope` can name any table on the path to the scope, not only the one with the `scope_column`.** When few rows of the scoped table are kept but the tables below it are large, slicing by its ids left most of the export in one batch. For `order_items → orders → customers`, `order_items` can now be batched by `orders`: exwiw fetches the in-scope `orders` ids first, and each batch joins only as far as `orders`. A batch table that is exported in full, or that reaches the scope through several polymorphic `belongs_tos`, is rejected.
+
 ## [2.2.0] - 2026-12-25
 
 ### Changed
